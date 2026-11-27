@@ -1,0 +1,14 @@
+{
+  // Nome usado na declaração 'importar': importar tudo como brasil de "brasil"
+  "nome": "brasil",
+  "descricao": "Utilidades relacionadas ao Brasil, escrito em Delégua.",
+  "versao": "0.1.0",
+
+  // Pacote puramente em Delégua: o mesmo código serve a todas as realizações.
+  "realizacoes": ["node", "llvm"],
+  "pontoDeEntrada": "fontes/brasil.delegua",
+
+  "dependencias": {},
+
+  "simbolos": []
+}
