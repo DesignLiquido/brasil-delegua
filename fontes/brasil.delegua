@@ -1,8 +1,2414 @@
-// Pacote `brasil`: utilidades relacionadas ao Brasil, escrito em Delégua.
+// Pacote `brasil`: validação, formatação e geração de documentos e dados brasileiros,
+// escrito em Delégua.
 //
 // Ponto de entrada do pacote (veja pacoteca.jsonc). Uso:
 //
 //     importar tudo como brasil de "brasil"
 //
+//     escreva(brasil.cpfValido("529.982.247-25"))        // verdadeiro
+//     escreva(brasil.formatarCnpj("11222333000181"))      // 11.222.333/0001-81
+//
 // A interface segue a do pacote npm @designliquido/delegua-brasil, usado pelo delegua-node,
-// para que o mesmo programa funcione em todas as realizações.
+// que por sua vez usa o @brazilian-utils/brazilian-utils; os algoritmos e as tabelas são os
+// desse pacote (versão 2.3.0). As consultas de CEP e de municípios usam serviços na internet
+// (ViaCEP, Widenet, BrasilAPI e IBGE) por meio do programa `curl`.
+importar tudo como tabelas de "./tabelas.delegua"
+importar tudo como json de "json"
+importar tudo como processo de "processo"
+importar tudo como rede de "rede"
+importar tudo como tempo de "tempo"
+
+var aleatorioGlobal = aleatorio
+
+// ── Utilitários ──
+
+funcao ehTexto(valor) {
+    se valor == nulo {
+        retorna falso
+    }
+    var tipoValor = tipo de valor
+    retorna tipoValor == "texto"
+}
+
+funcao ehNumero(valor) {
+    se valor == nulo {
+        retorna falso
+    }
+    var tipoValor = tipo de valor
+    retorna tipoValor == "número" ou tipoValor == "numero" ou tipoValor == "inteiro" ou tipoValor == "real"
+}
+
+funcao ehDicionario(valor) {
+    se valor == nulo {
+        retorna falso
+    }
+    var tipoValor = tipo de valor
+    retorna tipoValor == "dicionário" ou tipoValor == "dicionario"
+}
+
+// Texto não vazio (como `!e || typeof e != "string"` do JavaScript, negado).
+funcao textoPreenchido(valor) {
+    retorna ehTexto(valor) e valor != ""
+}
+
+funcao opcao(opcoes, chave, valorPadrao) {
+    se opcoes == nulo {
+        retorna valorPadrao
+    }
+    se opcoes.contem(chave) {
+        var valor = opcoes[chave]
+        se valor != nulo {
+            retorna valor
+        }
+    }
+    retorna valorPadrao
+}
+
+var DIGITOS = "0123456789"
+var LETRAS_MAIUSCULAS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+var LETRAS_MINUSCULAS = "abcdefghijklmnopqrstuvwxyz"
+// Caracteres de código 48 ("0") a 90 ("Z"): a posição é o código menos 48.
+var CODIGOS_A_PARTIR_DE_48 = "0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+funcao valorDigito(caractere) {
+    retorna DIGITOS.encontrar(caractere)
+}
+
+// Código do caractere menos 48 (como `charCodeAt(i) - 48`), para dígitos e maiúsculas.
+funcao valorAlfanumerico(caractere) {
+    retorna CODIGOS_A_PARTIR_DE_48.encontrar(caractere)
+}
+
+funcao ehDigito(caractere) {
+    retorna caractere != "" e DIGITOS.encontrar(caractere) >= 0
+}
+
+funcao ehLetra(caractere) {
+    retorna caractere != "" e (LETRAS_MAIUSCULAS.encontrar(caractere) >= 0 ou LETRAS_MINUSCULAS.encontrar(caractere) >= 0)
+}
+
+// Só os dígitos do valor (como `toString().replace(/\D/g, "")`).
+funcao soDigitos(valor) {
+    var trecho = texto(valor)
+    var resultado = ""
+    var i = 0
+    enquanto i < trecho.tamanho() {
+        se ehDigito(trecho[i]) {
+            resultado = resultado + trecho[i]
+        }
+        i = i + 1
+    }
+    retorna resultado
+}
+
+// Só letras e dígitos, em maiúsculas.
+funcao soAlfanumericos(valor) {
+    var trecho = texto(valor)
+    var resultado = ""
+    var i = 0
+    enquanto i < trecho.tamanho() {
+        var caractere = trecho[i]
+        se ehDigito(caractere) ou ehLetra(caractere) {
+            resultado = resultado + caractere.maiusculo()
+        }
+        i = i + 1
+    }
+    retorna resultado
+}
+
+funcao prefixo(trecho, quantidade) {
+    se trecho.tamanho() <= quantidade {
+        retorna trecho
+    }
+    retorna trecho.subtexto(0, quantidade)
+}
+
+funcao fatia(valor, inicio, fim) {
+    var fimReal = fim
+    se fimReal > valor.tamanho() {
+        fimReal = valor.tamanho()
+    }
+    se inicio >= fimReal {
+        retorna ""
+    }
+    retorna valor.subtexto(inicio, fimReal)
+}
+
+funcao preencherAEsquerda(valor, tamanho, caractere) {
+    var resultado = valor
+    enquanto resultado.tamanho() < tamanho {
+        resultado = caractere + resultado
+    }
+    retorna resultado
+}
+
+funcao repetir(valor, vezes) {
+    var resultado = ""
+    var i = 0
+    enquanto i < vezes {
+        resultado = resultado + valor
+        i = i + 1
+    }
+    retorna resultado
+}
+
+funcao todosIguais(valor) {
+    var i = 1
+    enquanto i < valor.tamanho() {
+        se valor[i] != valor[0] {
+            retorna falso
+        }
+        i = i + 1
+    }
+    retorna verdadeiro
+}
+
+funcao contemNoVetor(vetor, procurado) {
+    var i = 0
+    enquanto i < vetor.tamanho() {
+        se vetor[i] == procurado {
+            retorna verdadeiro
+        }
+        i = i + 1
+    }
+    retorna falso
+}
+
+funcao inteiroAleatorio(limite) {
+    retorna inteiro(aleatorioGlobal() * limite)
+}
+
+funcao digitosAleatorios(quantidade) {
+    var resultado = ""
+    var i = 0
+    enquanto i < quantidade {
+        resultado = resultado + texto(inteiroAleatorio(10))
+        i = i + 1
+    }
+    retorna resultado
+}
+
+funcao piso(numeroReal) {
+    var truncado = inteiro(numeroReal)
+    se truncado > numeroReal {
+        retorna truncado - 1
+    }
+    retorna truncado
+}
+
+// Número inteiro de um texto de dígitos (sem depender da precisão de `numero`).
+funcao numeroDeDigitos(valor) {
+    var resultado = 0
+    var i = 0
+    enquanto i < valor.tamanho() {
+        resultado = resultado * 10 + valorDigito(valor[i])
+        i = i + 1
+    }
+    retorna resultado
+}
+
+// Texto de um inteiro não negativo, algarismo por algarismo.
+funcao textoDeInteiro(numeroInteiro) {
+    se numeroInteiro < 1 {
+        retorna "0"
+    }
+    var resultado = ""
+    var restante = numeroInteiro
+    enquanto restante >= 1 {
+        var algarismo = restante % 10
+        resultado = DIGITOS[algarismo] + resultado
+        restante = (restante - algarismo) / 10
+    }
+    retorna resultado
+}
+
+// Aplica um padrão em que "0" recebe o próximo caractere do valor (como o `format` interno
+// do brazilian-utils); `completar` preenche com zeros à esquerda.
+funcao aplicarPadrao(valor, padraoFormato, completar) {
+    var conteudo = valor
+    se completar {
+        var posicoes = 0
+        var k = 0
+        enquanto k < padraoFormato.tamanho() {
+            se padraoFormato[k] == "0" {
+                posicoes = posicoes + 1
+            }
+            k = k + 1
+        }
+        conteudo = preencherAEsquerda(conteudo, posicoes, "0")
+    }
+    var resultado = ""
+    var i = 0
+    var j = 0
+    enquanto j < padraoFormato.tamanho() {
+        se padraoFormato[j] == "0" {
+            se i >= conteudo.tamanho() {
+                sustar
+            }
+            resultado = resultado + conteudo[i]
+            i = i + 1
+        } senao se i < conteudo.tamanho() {
+            resultado = resultado + padraoFormato[j]
+        }
+        j = j + 1
+    }
+    retorna resultado
+}
+
+// Confere o valor com uma máscara: D (dígito), X (dígito ou maiúscula), L (letra); outro
+// caractere é literal, opcional se seguido de "?".
+funcao casaMascara(valor, mascara) {
+    var i = 0
+    var m = 0
+    enquanto m < mascara.tamanho() {
+        var simbolo = mascara[m]
+        var opcional = falso
+        se m + 1 < mascara.tamanho() {
+            opcional = mascara[m + 1] == "?"
+        }
+        se simbolo == "D" ou simbolo == "X" ou simbolo == "L" {
+            se i >= valor.tamanho() {
+                retorna falso
+            }
+            var caractere = valor[i]
+            se simbolo == "D" e nao ehDigito(caractere) {
+                retorna falso
+            }
+            se simbolo == "X" e nao (ehDigito(caractere) ou LETRAS_MAIUSCULAS.encontrar(caractere) >= 0) {
+                retorna falso
+            }
+            se simbolo == "L" e nao ehLetra(caractere) {
+                retorna falso
+            }
+            i = i + 1
+            m = m + 1
+        } senao {
+            se i < valor.tamanho() e valor[i] == simbolo {
+                i = i + 1
+            } senao se nao opcional {
+                retorna falso
+            }
+            m = m + 1
+            se opcional {
+                m = m + 1
+            }
+        }
+    }
+    retorna i == valor.tamanho()
+}
+
+// Dígito verificador módulo 10 (Luhn, do fim para o início, pesos 2 e 1).
+funcao modulo10(valor) {
+    var soma = 0
+    var quantidade = valor.tamanho()
+    var r = quantidade - 1
+    enquanto r >= 0 {
+        var peso = 2
+        se (quantidade - 1 - r) % 2 == 1 {
+            peso = 1
+        }
+        var produto = valorDigito(valor[r]) * peso
+        se produto > 9 {
+            produto = produto - 9
+        }
+        soma = soma + produto
+        r = r - 1
+    }
+    var resto = soma % 10
+    se resto > 0 {
+        retorna 10 - resto
+    }
+    retorna 0
+}
+
+// Dígito verificador módulo 11 (pesos 2 a 9 do fim para o início; restos 0 e 1 dão 1).
+funcao modulo11(valor) {
+    var peso = 2
+    var soma = 0
+    var r = valor.tamanho() - 1
+    enquanto r >= 0 {
+        soma = soma + valorDigito(valor[r]) * peso
+        se peso < 9 {
+            peso = peso + 1
+        } senao {
+            peso = 2
+        }
+        r = r - 1
+    }
+    var resto = soma % 11
+    se resto == 0 ou resto == 1 {
+        retorna 1
+    }
+    retorna 11 - resto
+}
+
+// Soma dos dígitos com pesos (decrescentes a partir de um número, ou um vetor de pesos).
+funcao somaPonderada(base, pesos) {
+    var valor = soDigitos(base)
+    var soma = 0
+    var i = 0
+    se ehNumero(pesos) {
+        var peso = pesos
+        enquanto i < valor.tamanho() {
+            soma = soma + valorDigito(valor[i]) * peso
+            peso = peso - 1
+            i = i + 1
+        }
+        retorna soma
+    }
+    enquanto i < valor.tamanho() {
+        soma = soma + valorDigito(valor[i]) * pesos[i]
+        i = i + 1
+    }
+    retorna soma
+}
+
+funcao digitoModulo11Simples(base, pesos) {
+    var resto = somaPonderada(base, pesos) % 11
+    se resto < 2 {
+        retorna "0"
+    }
+    retorna texto(11 - resto)
+}
+
+// Sem acentos (como normalize("NFD") seguido da remoção das marcas).
+var COM_ACENTO = "áàâãäåéèêëíìîïóòôõöúùûüçñýÿÁÀÂÃÄÅÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇÑÝ"
+var SEM_ACENTO = "aaaaaaeeeeiiiiooooouuuucnyyAAAAAAEEEEIIIIOOOOOUUUUCNY"
+
+funcao semAcentos(valor) {
+    var resultado = ""
+    var i = 0
+    enquanto i < valor.tamanho() {
+        var posicao = COM_ACENTO.encontrar(valor[i])
+        se posicao >= 0 {
+            resultado = resultado + SEM_ACENTO[posicao]
+        } senao {
+            resultado = resultado + valor[i]
+        }
+        i = i + 1
+    }
+    retorna resultado
+}
+
+// ── CPF ──
+
+funcao cpfValido(cpf) {
+    se nao textoPreenchido(cpf) {
+        retorna falso
+    }
+    var digitos = soDigitos(cpf)
+    se digitos.tamanho() != 11 ou nao casaMascara(cpf, "DDD.?DDD.?DDD-?DD") ou todosIguais(digitos) {
+        retorna falso
+    }
+    var soma = 0
+    var i = 0
+    enquanto i < 9 {
+        soma = soma + valorDigito(digitos[i]) * (10 - i)
+        i = i + 1
+    }
+    var resto = soma % 11
+    var primeiro = 11 - resto
+    se resto < 2 {
+        primeiro = 0
+    }
+    se valorDigito(digitos[9]) != primeiro {
+        retorna falso
+    }
+    soma = 0
+    i = 0
+    enquanto i < 10 {
+        soma = soma + valorDigito(digitos[i]) * (11 - i)
+        i = i + 1
+    }
+    resto = soma % 11
+    var segundo = 11 - resto
+    se resto < 2 {
+        segundo = 0
+    }
+    retorna valorDigito(digitos[10]) == segundo
+}
+
+funcao formatarCpf(cpf, opcoes = nulo) {
+    retorna aplicarPadrao(soDigitos(cpf), "000.000.000-00", opcao(opcoes, "completar", falso))
+}
+
+funcao limparCpf(cpf) {
+    retorna prefixo(soDigitos(cpf), 11)
+}
+
+// Dígito da região fiscal de cada estado (9º dígito do CPF).
+var REGIOES_FISCAIS = { "AC": "2", "AL": "4", "AP": "2", "AM": "2", "BA": "5", "CE": "3", "DF": "1", "ES": "7", "GO": "1", "MA": "3", "MT": "5", "MS": "5", "MG": "6", "PR": "9", "PB": "4", "PA": "2", "PE": "4", "PI": "3", "RN": "4", "RS": "0", "RJ": "7", "RO": "2", "RR": "2", "SC": "9", "SE": "5", "SP": "8", "TO": "1" }
+
+// CPF válido aleatório (sem formatação); com `codigoEstado`, da região fiscal do estado.
+funcao gerarCpf(codigoEstado = nulo) {
+    var regiao = digitosAleatorios(1)
+    se codigoEstado != nulo e REGIOES_FISCAIS.contem(codigoEstado) {
+        regiao = REGIOES_FISCAIS[codigoEstado]
+    }
+    var base = digitosAleatorios(8) + regiao
+    var primeiro = digitoModulo11Simples(base, 10)
+    var segundo = digitoModulo11Simples(base + primeiro, 11)
+    retorna base + primeiro + segundo
+}
+
+// ── CNPJ ──
+
+var PESOS_CNPJ_1 = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
+var PESOS_CNPJ_2 = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
+var CARACTERES_CNPJ_ALFANUMERICO = "0123456789ABCDFGHIJKLMNPQRSVWXYZ"
+
+funcao digitosVerificadoresCnpj(valor) {
+    var soma = 0
+    var i = 0
+    enquanto i < 12 {
+        soma = soma + valorAlfanumerico(valor[i]) * PESOS_CNPJ_1[i]
+        i = i + 1
+    }
+    var resto = soma % 11
+    var primeiro = 11 - resto
+    se resto < 2 {
+        primeiro = 0
+    }
+    se valor[12] != texto(primeiro) {
+        retorna falso
+    }
+    soma = 0
+    i = 0
+    enquanto i < 13 {
+        soma = soma + valorAlfanumerico(valor[i]) * PESOS_CNPJ_2[i]
+        i = i + 1
+    }
+    resto = soma % 11
+    var segundo = 11 - resto
+    se resto < 2 {
+        segundo = 0
+    }
+    retorna valor[13] == texto(segundo)
+}
+
+// CNPJ válido; com { "versao": 2 }, aceita também o CNPJ alfanumérico.
+funcao cnpjValido(cnpj, opcoes = nulo) {
+    se nao textoPreenchido(cnpj) {
+        retorna falso
+    }
+    var alfanumerico = soAlfanumericos(cnpj)
+    se alfanumerico.tamanho() != 14 {
+        retorna falso
+    }
+    var versao = opcao(opcoes, "versao", 1)
+    var soNumeros = verdadeiro
+    var temLetra = falso
+    se versao != 1 {
+        var i = 0
+        enquanto i < 14 {
+            se nao ehDigito(alfanumerico[i]) {
+                soNumeros = falso
+                se LETRAS_MAIUSCULAS.encontrar(alfanumerico[i]) >= 0 {
+                    temLetra = verdadeiro
+                }
+            }
+            i = i + 1
+        }
+    }
+    se soNumeros {
+        var digitos = soDigitos(cnpj)
+        retorna digitos.tamanho() == 14 e casaMascara(cnpj, "DD.?DDD.?DDD/?DDDD-?DD") e nao todosIguais(digitos) e digitosVerificadoresCnpj(digitos)
+    }
+    retorna temLetra e casaMascara(cnpj, "XX.?XXX.?XXX/?XXXX-?DD") e digitosVerificadoresCnpj(alfanumerico)
+}
+
+funcao valorCnpj(cnpj, versao) {
+    se versao == 2 {
+        retorna soAlfanumericos(cnpj)
+    }
+    retorna soDigitos(cnpj)
+}
+
+// Opções: "completar" e "versao" (2 para CNPJ alfanumérico).
+funcao formatarCnpj(cnpj, opcoes = nulo) {
+    retorna aplicarPadrao(valorCnpj(cnpj, opcao(opcoes, "versao", 1)), "00.000.000/0000-00", opcao(opcoes, "completar", falso))
+}
+
+funcao limparCnpj(cnpj, opcoes = nulo) {
+    retorna prefixo(valorCnpj(cnpj, opcao(opcoes, "versao", 1)), 14)
+}
+
+funcao digitoCnpjAlfanumerico(base, pesos) {
+    var soma = 0
+    var i = 0
+    enquanto i < base.tamanho() {
+        soma = soma + valorAlfanumerico(base[i]) * pesos[i]
+        i = i + 1
+    }
+    var resto = soma % 11
+    se resto < 2 {
+        retorna "0"
+    }
+    retorna texto(11 - resto)
+}
+
+// CNPJ válido aleatório; com { "versao": 2 }, alfanumérico.
+funcao gerarCnpj(opcoes = nulo) {
+    se opcao(opcoes, "versao", 1) == 1 {
+        var base = digitosAleatorios(12)
+        var primeiro = digitoModulo11Simples(base, PESOS_CNPJ_1)
+        retorna base + primeiro + digitoModulo11Simples(base + primeiro, PESOS_CNPJ_2)
+    }
+    var baseAlfanumerica = ""
+    var i = 0
+    enquanto i < 12 {
+        baseAlfanumerica = baseAlfanumerica + CARACTERES_CNPJ_ALFANUMERICO[inteiroAleatorio(32)]
+        i = i + 1
+    }
+    var primeiroAlfanumerico = digitoCnpjAlfanumerico(baseAlfanumerica, PESOS_CNPJ_1)
+    retorna baseAlfanumerica + primeiroAlfanumerico + digitoCnpjAlfanumerico(baseAlfanumerica + primeiroAlfanumerico, PESOS_CNPJ_2)
+}
+
+// ── CNH ──
+
+funcao cnhValida(cnh) {
+    se nao textoPreenchido(cnh) {
+        retorna falso
+    }
+    var digitos = soDigitos(cnh)
+    se digitos.tamanho() != 11 ou todosIguais(digitos) {
+        retorna falso
+    }
+    var soma = 0
+    var i = 0
+    enquanto i < 9 {
+        soma = soma + valorDigito(digitos[i]) * (9 - i)
+        i = i + 1
+    }
+    var primeiro = soma % 11
+    var desconto = 0
+    se primeiro >= 10 {
+        primeiro = 0
+        desconto = 2
+    }
+    se primeiro != valorDigito(digitos[9]) {
+        retorna falso
+    }
+    soma = 0
+    i = 0
+    enquanto i < 9 {
+        soma = soma + valorDigito(digitos[i]) * (i + 1)
+        i = i + 1
+    }
+    var segundo = soma % 11 - desconto
+    se segundo < 0 {
+        segundo = segundo + 11
+    }
+    se segundo >= 10 {
+        segundo = 0
+    }
+    retorna segundo == valorDigito(digitos[10])
+}
+
+funcao formatarCnh(cnh, opcoes = nulo) {
+    retorna aplicarPadrao(soDigitos(cnh), "000000000-00", opcao(opcoes, "completar", falso))
+}
+
+funcao limparCnh(cnh) {
+    retorna prefixo(soDigitos(cnh), 11)
+}
+
+funcao gerarCnh() {
+    var base = digitosAleatorios(9)
+    enquanto todosIguais(base) {
+        base = digitosAleatorios(9)
+    }
+    var soma = 0
+    var i = 0
+    enquanto i < 9 {
+        soma = soma + valorDigito(base[i]) * (9 - i)
+        i = i + 1
+    }
+    var primeiro = soma % 11
+    var desconto = 0
+    se primeiro >= 10 {
+        primeiro = 0
+        desconto = 2
+    }
+    soma = 0
+    i = 0
+    enquanto i < 9 {
+        soma = soma + valorDigito(base[i]) * (i + 1)
+        i = i + 1
+    }
+    var segundo = soma % 11 - desconto
+    se segundo < 0 {
+        segundo = segundo + 11
+    }
+    se segundo >= 10 {
+        segundo = 0
+    }
+    retorna base + texto(primeiro) + texto(segundo)
+}
+
+// ── PIS ──
+
+var PESOS_PIS = [3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
+
+funcao pisValido(pis) {
+    se nao textoPreenchido(pis) {
+        retorna falso
+    }
+    var i = 0
+    enquanto i < pis.tamanho() {
+        se nao ehDigito(pis[i]) e " ().,*-".encontrar(pis[i]) < 0 {
+            retorna falso
+        }
+        i = i + 1
+    }
+    var digitos = soDigitos(pis)
+    se digitos.tamanho() != 11 ou todosIguais(digitos) {
+        retorna falso
+    }
+    var resultado = 11 - somaPonderada(digitos.subtexto(0, 10), PESOS_PIS) % 11
+    se resultado >= 10 {
+        resultado = 0
+    }
+    retorna valorDigito(digitos[10]) == resultado
+}
+
+funcao formatarPis(pis, opcoes = nulo) {
+    retorna aplicarPadrao(soDigitos(pis), "000.00000.00-0", opcao(opcoes, "completar", falso))
+}
+
+funcao limparPis(pis) {
+    retorna prefixo(soDigitos(pis), 11)
+}
+
+funcao gerarPis() {
+    var base = digitosAleatorios(10)
+    var resultado = 11 - somaPonderada(base, PESOS_PIS) % 11
+    se resultado >= 10 {
+        resultado = 0
+    }
+    retorna base + texto(resultado)
+}
+
+// ── Passaporte ──
+
+funcao passaporteValido(passaporte) {
+    se passaporte == nulo {
+        retorna falso
+    }
+    retorna casaMascara(texto(passaporte), "LLDDDDDD") e texto(passaporte).maiusculo() == texto(passaporte)
+}
+
+funcao formatarPassaporte(passaporte) {
+    se nao textoPreenchido(passaporte) {
+        retorna ""
+    }
+    retorna prefixo(soAlfanumericos(passaporte), 8)
+}
+
+funcao limparPassaporte(passaporte) {
+    retorna formatarPassaporte(passaporte)
+}
+
+funcao gerarPassaporte() {
+    retorna LETRAS_MAIUSCULAS[inteiroAleatorio(26)] + LETRAS_MAIUSCULAS[inteiroAleatorio(26)] + digitosAleatorios(6)
+}
+
+// ── Placa de veículo ──
+
+funcao limparPlacaVeiculo(placa) {
+    se nao textoPreenchido(placa) {
+        retorna ""
+    }
+    retorna prefixo(soAlfanumericos(placa), 7)
+}
+
+// "LLLNNNN" (antiga), "LLLNLNN" (Mercosul), "LLLNNLN" ou nulo.
+funcao obterFormatoPlacaVeiculo(placa) {
+    var limpa = limparPlacaVeiculo(placa)
+    se casaMascara(limpa, "LLLDDDD") {
+        retorna "LLLNNNN"
+    }
+    se casaMascara(limpa, "LLLDLDD") {
+        retorna "LLLNLNN"
+    }
+    se casaMascara(limpa, "LLLDDLD") {
+        retorna "LLLNNLN"
+    }
+    retorna nulo
+}
+
+funcao placaVeiculoValida(placa) {
+    se nao textoPreenchido(placa) {
+        retorna falso
+    }
+    retorna casaMascara(placa, "LLLDLDD") ou casaMascara(placa, "LLLDDLD") ou casaMascara(placa, "LLL-?DDDD")
+}
+
+// Formata a placa (ou o início dela, enquanto é digitada).
+funcao formatarPlacaVeiculo(placa) {
+    var limpa = limparPlacaVeiculo(placa)
+    se limpa == "" {
+        retorna ""
+    }
+    var formato = obterFormatoPlacaVeiculo(limpa)
+    se formato == "LLLNNNN" {
+        retorna limpa.subtexto(0, 3) + "-" + limpa.subtexto(3, limpa.tamanho())
+    }
+    se formato != nulo {
+        retorna limpa
+    }
+    var inicio = prefixo(limpa, 3)
+    var i = 0
+    enquanto i < inicio.tamanho() {
+        se LETRAS_MAIUSCULAS.encontrar(inicio[i]) < 0 {
+            retorna ""
+        }
+        i = i + 1
+    }
+    se limpa.tamanho() <= 3 {
+        retorna limpa
+    }
+    var resto = limpa.subtexto(3, limpa.tamanho())
+    se casaMascara(resto, "D") ou casaMascara(resto, "DD") ou casaMascara(resto, "DDD") ou casaMascara(resto, "DDDD") {
+        retorna limpa.subtexto(0, 3) + "-" + resto
+    }
+    se casaMascara(resto, "DX") e LETRAS_MAIUSCULAS.encontrar(resto[1]) >= 0 {
+        retorna limpa
+    }
+    se (casaMascara(resto, "DXD") ou casaMascara(resto, "DXDD")) e LETRAS_MAIUSCULAS.encontrar(resto[1]) >= 0 {
+        retorna limpa
+    }
+    se (casaMascara(resto, "DDX") ou casaMascara(resto, "DDXD")) e LETRAS_MAIUSCULAS.encontrar(resto[2]) >= 0 {
+        retorna limpa
+    }
+    retorna ""
+}
+
+// Placa aleatória no formato dado (L = letra, N = número; padrão "LLLNLNN").
+funcao gerarPlacaVeiculo(formato = "LLLNLNN") {
+    se formato == nulo {
+        retorna gerarPlacaVeiculo("LLLNLNN")
+    }
+    var resultado = ""
+    var i = 0
+    enquanto i < formato.tamanho() {
+        se formato[i] == "L" {
+            resultado = resultado + LETRAS_MAIUSCULAS[inteiroAleatorio(26)]
+        } senao {
+            resultado = resultado + texto(inteiroAleatorio(10))
+        }
+        i = i + 1
+    }
+    retorna resultado
+}
+
+// ── RENAVAM ──
+
+funcao renavamValido(renavam) {
+    se renavam == nulo ou renavam == "" {
+        retorna falso
+    }
+    var digitos = soDigitos(renavam)
+    se digitos.tamanho() != 9 e digitos.tamanho() != 11 {
+        retorna falso
+    }
+    var completo = preencherAEsquerda(digitos, 11, "0")
+    var soma = 0
+    var peso = 2
+    var i = 9
+    enquanto i >= 0 {
+        soma = soma + valorDigito(completo[i]) * peso
+        se peso >= 9 {
+            peso = 2
+        } senao {
+            peso = peso + 1
+        }
+        i = i - 1
+    }
+    var resultado = 11 - soma % 11
+    se resultado >= 10 {
+        resultado = 0
+    }
+    retorna resultado == valorDigito(completo[10])
+}
+
+// ── Inscrição estadual ──
+
+funcao digitoEm(valor, posicao) {
+    retorna valorDigito(valor[posicao])
+}
+
+// Dígito com pesos decrescentes a partir de pesoInicial; abaixo de pesoMinimo, recomeça em
+// 9 (se o mínimo for 1) ou 11.
+funcao digitoPorPesos(corpo, pesoInicial, pesoMinimo) {
+    var peso = pesoInicial
+    var soma = 0
+    var i = 0
+    enquanto i < corpo.tamanho() {
+        soma = soma + valorDigito(corpo[i]) * peso
+        peso = peso - 1
+        se peso < pesoMinimo {
+            se pesoMinimo == 1 {
+                peso = 9
+            } senao {
+                peso = 11
+            }
+        }
+        i = i + 1
+    }
+    var resultado = 11 - soma % 11
+    se resultado >= 10 {
+        retorna 0
+    }
+    retorna resultado
+}
+
+// Validação comum: 9 dígitos, o último calculado sobre os 8 primeiros (pesos 9 a 2).
+funcao ieNoveDigitos(valor, prefixoExigido) {
+    se valor.tamanho() != 9 {
+        retorna falso
+    }
+    se prefixoExigido != "" e fatia(valor, 0, prefixoExigido.tamanho()) != prefixoExigido {
+        retorna falso
+    }
+    retorna digitoEm(valor, 8) == digitoPorPesos(valor.subtexto(0, 8), 9, 1)
+}
+
+// Pesos decrescentes a partir de `inicio` que voltam a 9 ao chegar em 1.
+funcao somaPesosCiclicos(valor, quantidade, inicio, recomeco) {
+    var peso = inicio
+    var soma = 0
+    var i = 0
+    enquanto i < quantidade {
+        soma = soma + digitoEm(valor, i) * peso
+        peso = peso - 1
+        se peso == 1 {
+            peso = recomeco
+        }
+        i = i + 1
+    }
+    retorna soma
+}
+
+funcao ieAcre(valor) {
+    se valor.tamanho() != 13 ou fatia(valor, 0, 2) != "01" {
+        retorna falso
+    }
+    var primeiro = 11 - somaPesosCiclicos(valor, 11, 4, 9) % 11
+    se primeiro >= 10 {
+        primeiro = 0
+    }
+    var comPrimeiro = valor.subtexto(0, 11) + texto(primeiro)
+    var segundo = 11 - somaPesosCiclicos(comPrimeiro, 12, 5, 9) % 11
+    se segundo >= 10 {
+        segundo = 0
+    }
+    retorna digitoEm(valor, 11) == primeiro e digitoEm(valor, 12) == segundo
+}
+
+funcao ieAlagoas(valor) {
+    se valor.tamanho() != 9 ou fatia(valor, 0, 2) != "24" {
+        retorna falso
+    }
+    var soma = 0
+    var i = 0
+    enquanto i < 8 {
+        soma = soma + digitoEm(valor, i) * (9 - i)
+        i = i + 1
+    }
+    var produto = soma * 10
+    var resultado = produto - piso(produto / 11) * 11
+    se resultado >= 10 {
+        resultado = 0
+    }
+    retorna resultado == digitoEm(valor, 8)
+}
+
+funcao ieAmapa(valor) {
+    se valor.tamanho() != 9 ou fatia(valor, 0, 2) != "03" {
+        retorna falso
+    }
+    var corpo = valor.subtexto(0, 8)
+    var numeroCorpo = numeroDeDigitos(corpo)
+    var acrescimo = 0
+    var digitoEspecial = 0
+    se numeroCorpo >= 3000001 e numeroCorpo <= 3017000 {
+        acrescimo = 5
+    } senao se numeroCorpo >= 3017001 e numeroCorpo <= 3019022 {
+        acrescimo = 9
+        digitoEspecial = 1
+    }
+    var soma = acrescimo
+    var peso = 9
+    var i = 0
+    enquanto i < 8 {
+        soma = soma + digitoEm(valor, i) * peso
+        peso = peso - 1
+        i = i + 1
+    }
+    var resultado = 11 - soma % 11
+    se resultado == 10 {
+        resultado = 0
+    }
+    se resultado == 11 {
+        resultado = digitoEspecial
+    }
+    retorna resultado == digitoEm(valor, 8)
+}
+
+funcao ieBahia(valor) {
+    se valor.tamanho() != 8 e valor.tamanho() != 9 {
+        retorna falso
+    }
+    var deslocamento = 0
+    se valor.tamanho() == 9 {
+        deslocamento = 1
+    }
+    var modulo = 11
+    se contemNoVetor([0, 1, 2, 3, 4, 5, 8], digitoEm(valor, deslocamento)) {
+        modulo = 10
+    }
+    var corpo = valor.subtexto(0, valor.tamanho() - 2)
+    var peso = corpo.tamanho() + 1
+    var soma = 0
+    var i = 0
+    enquanto i < corpo.tamanho() {
+        soma = soma + digitoEm(valor, i) * peso
+        peso = peso - 1
+        i = i + 1
+    }
+    var segundo = modulo - soma % modulo
+    se segundo >= 10 {
+        segundo = 0
+    }
+    var comSegundo = corpo + texto(segundo)
+    peso = comSegundo.tamanho() + 1
+    soma = 0
+    i = 0
+    enquanto i < comSegundo.tamanho() {
+        soma = soma + digitoEm(comSegundo, i) * peso
+        peso = peso - 1
+        i = i + 1
+    }
+    var primeiro = modulo - soma % modulo
+    se primeiro >= 10 {
+        primeiro = 0
+    }
+    retorna digitoEm(valor, valor.tamanho() - 2) == primeiro e digitoEm(valor, valor.tamanho() - 1) == segundo
+}
+
+funcao digitoDistritoFederal(corpo) {
+    var peso = corpo.tamanho() - 7
+    var soma = 0
+    var i = 0
+    enquanto i < corpo.tamanho() {
+        soma = soma + digitoEm(corpo, i) * peso
+        peso = peso - 1
+        se peso == 1 {
+            peso = 9
+        }
+        i = i + 1
+    }
+    var resultado = 11 - soma % 11
+    se resultado >= 10 {
+        retorna 0
+    }
+    retorna resultado
+}
+
+funcao ieDistritoFederal(valor) {
+    se valor.tamanho() != 13 ou fatia(valor, 0, 2) != "07" {
+        retorna falso
+    }
+    var corpo = valor.subtexto(0, 11)
+    var primeiro = digitoDistritoFederal(corpo)
+    var segundo = digitoDistritoFederal(corpo + texto(primeiro))
+    retorna digitoEm(valor, 11) == primeiro e digitoEm(valor, 12) == segundo
+}
+
+funcao ieGoias(valor) {
+    se valor.tamanho() != 9 ou nao contemNoVetor(["10", "11", "12", "20"], valor.subtexto(0, 2)) {
+        retorna falso
+    }
+    var corpo = valor.subtexto(0, 8)
+    var numeroCorpo = numeroDeDigitos(corpo)
+    var soma = 0
+    var i = 0
+    enquanto i < 8 {
+        soma = soma + digitoEm(valor, i) * (9 - i)
+        i = i + 1
+    }
+    var resultado = 11 - soma % 11
+    se resultado >= 10 {
+        se resultado == 11 e numeroCorpo >= 10103105 e numeroCorpo <= 10119997 {
+            resultado = 1
+        } senao {
+            resultado = 0
+        }
+    }
+    retorna digitoEm(valor, 8) == resultado
+}
+
+funcao ieMinasGerais(valor) {
+    se valor.tamanho() != 13 {
+        retorna falso
+    }
+    var corpo = valor.subtexto(0, 11)
+    var comZero = corpo.subtexto(0, 3) + "0" + corpo.subtexto(3, 11)
+    var produtos = ""
+    var i = 0
+    enquanto i < comZero.tamanho() {
+        var peso = 1
+        se (i + 3) % 2 == 0 {
+            peso = 2
+        }
+        produtos = produtos + texto(digitoEm(comZero, i) * peso)
+        i = i + 1
+    }
+    var soma = 0
+    var j = 0
+    enquanto j < produtos.tamanho() {
+        soma = soma + digitoEm(produtos, j)
+        j = j + 1
+    }
+    var unidade = soma % 10
+    var primeiro = 0
+    se unidade != 0 {
+        primeiro = 10 - unidade
+    }
+    var comPrimeiro = corpo + texto(primeiro)
+    var peso2 = 3
+    var soma2 = 0
+    var k = 0
+    enquanto k < comPrimeiro.tamanho() {
+        soma2 = soma2 + digitoEm(comPrimeiro, k) * peso2
+        peso2 = peso2 - 1
+        se peso2 == 1 {
+            peso2 = 11
+        }
+        k = k + 1
+    }
+    var segundo = 11 - soma2 % 11
+    se segundo >= 10 {
+        segundo = 0
+    }
+    retorna digitoEm(valor, 11) == primeiro e digitoEm(valor, 12) == segundo
+}
+
+funcao ieMatoGrosso(valor) {
+    se valor.tamanho() != 11 {
+        retorna falso
+    }
+    var resultado = 11 - somaPesosCiclicos(valor, 10, 3, 9) % 11
+    se resultado >= 10 {
+        resultado = 0
+    }
+    retorna digitoEm(valor, 10) == resultado
+}
+
+funcao iePernambuco(valor) {
+    se valor.tamanho() != 9 {
+        retorna falso
+    }
+    var corpo = valor.subtexto(0, 7)
+    var soma = 0
+    var i = 0
+    enquanto i < 7 {
+        soma = soma + digitoEm(valor, i) * (8 - i)
+        i = i + 1
+    }
+    var primeiro = 11 - soma % 11
+    se primeiro >= 10 {
+        primeiro = 0
+    }
+    var comPrimeiro = corpo + texto(primeiro)
+    soma = 0
+    i = 0
+    enquanto i < 8 {
+        soma = soma + digitoEm(comPrimeiro, i) * (9 - i)
+        i = i + 1
+    }
+    var segundo = 11 - soma % 11
+    se segundo >= 10 {
+        segundo = 0
+    }
+    retorna digitoEm(valor, 7) == primeiro e digitoEm(valor, 8) == segundo
+}
+
+funcao iePerana(valor) {
+    se valor.tamanho() != 10 {
+        retorna falso
+    }
+    var corpo = valor.subtexto(0, 8)
+    var primeiro = 11 - somaPesosCiclicos(corpo, 8, 3, 7) % 11
+    se primeiro >= 10 {
+        primeiro = 0
+    }
+    var comPrimeiro = corpo + texto(primeiro)
+    var segundo = 11 - somaPesosCiclicos(comPrimeiro, 9, 4, 7) % 11
+    se segundo >= 10 {
+        segundo = 0
+    }
+    retorna digitoEm(valor, 8) == primeiro e digitoEm(valor, 9) == segundo
+}
+
+funcao ieRioDeJaneiro(valor) {
+    se valor.tamanho() != 8 {
+        retorna falso
+    }
+    var resultado = 11 - somaPesosCiclicos(valor, 7, 2, 7) % 11
+    se resultado >= 10 {
+        resultado = 0
+    }
+    retorna digitoEm(valor, 7) == resultado
+}
+
+funcao ieRioGrandeDoNorte(valor) {
+    se (valor.tamanho() != 9 e valor.tamanho() != 10) ou fatia(valor, 0, 2) != "20" {
+        retorna falso
+    }
+    var ultimo = valor.tamanho() - 1
+    var peso = valor.tamanho()
+    var soma = 0
+    var i = 0
+    enquanto i < ultimo {
+        soma = soma + digitoEm(valor, i) * peso
+        peso = peso - 1
+        i = i + 1
+    }
+    var resultado = 11 - soma % 11
+    se resultado >= 10 {
+        resultado = 0
+    }
+    retorna digitoEm(valor, ultimo) == resultado
+}
+
+funcao ieRondonia(valor) {
+    se valor.tamanho() != 14 {
+        retorna falso
+    }
+    var resultado = 11 - somaPesosCiclicos(valor, 13, 6, 9) % 11
+    se resultado >= 10 {
+        resultado = resultado - 10
+    }
+    retorna resultado == digitoEm(valor, 13)
+}
+
+funcao ieRoraima(valor) {
+    se valor.tamanho() != 9 ou fatia(valor, 0, 2) != "24" {
+        retorna falso
+    }
+    var soma = 0
+    var i = 0
+    enquanto i < 8 {
+        soma = soma + digitoEm(valor, i) * (i + 1)
+        i = i + 1
+    }
+    retorna digitoEm(valor, 8) == soma % 9
+}
+
+funcao ieRioGrandeDoSul(valor) {
+    se valor.tamanho() != 10 {
+        retorna falso
+    }
+    var resultado = 11 - somaPesosCiclicos(valor, 9, 2, 9) % 11
+    se resultado >= 10 {
+        resultado = 0
+    }
+    retorna digitoEm(valor, 9) == resultado
+}
+
+funcao ieSaoPaulo(valor) {
+    se valor.tamanho() != 12 {
+        retorna falso
+    }
+    var pesos = [1, 3, 4, 5, 6, 7, 8, 10]
+    var soma = 0
+    var i = 0
+    enquanto i < 8 {
+        soma = soma + digitoEm(valor, i) * pesos[i]
+        i = i + 1
+    }
+    var primeiro = (soma % 11) % 10
+    var segundo = (somaPesosCiclicos(valor, 11, 3, 10) % 11) % 10
+    retorna digitoEm(valor, 8) == primeiro e digitoEm(valor, 11) == segundo
+}
+
+funcao ieTocantins(valor) {
+    se valor.tamanho() != 9 e valor.tamanho() != 11 {
+        retorna falso
+    }
+    se valor.tamanho() == 11 e contemNoVetor(["01", "02", "03", "99"], valor.subtexto(2, 4)) {
+        var corpoLongo = valor.subtexto(0, 2) + valor.subtexto(4, 10)
+        var somaLonga = 0
+        var j = 0
+        enquanto j < 8 {
+            somaLonga = somaLonga + digitoEm(corpoLongo, j) * (9 - j)
+            j = j + 1
+        }
+        var restoLongo = somaLonga % 11
+        var resultadoLongo = 11 - restoLongo
+        se restoLongo < 2 {
+            resultadoLongo = 0
+        }
+        retorna digitoEm(valor, 10) == resultadoLongo
+    }
+    var soma = 0
+    var i = 0
+    enquanto i < 8 {
+        soma = soma + digitoEm(valor, i) * (9 - i)
+        i = i + 1
+    }
+    var resto = soma % 11
+    var resultado = 11 - resto
+    se resto < 2 {
+        resultado = 0
+    }
+    retorna digitoEm(valor, 8) == resultado
+}
+
+// Inscrição estadual válida para a UF (sigla em maiúsculas).
+funcao inscricaoEstadualValida(uf, inscricao) {
+    se uf == nulo ou uf == "" ou nao textoPreenchido(inscricao) {
+        retorna falso
+    }
+    var valor = soDigitos(inscricao)
+    se valor == "" {
+        retorna falso
+    }
+    se uf == "AC" { retorna ieAcre(valor) }
+    se uf == "AL" { retorna ieAlagoas(valor) }
+    se uf == "AP" { retorna ieAmapa(valor) }
+    se uf == "AM" ou uf == "CE" ou uf == "ES" ou uf == "PB" ou uf == "PI" ou uf == "SC" ou uf == "SE" { retorna ieNoveDigitos(valor, "") }
+    se uf == "BA" { retorna ieBahia(valor) }
+    se uf == "DF" { retorna ieDistritoFederal(valor) }
+    se uf == "GO" { retorna ieGoias(valor) }
+    se uf == "MA" { retorna ieNoveDigitos(valor, "12") }
+    se uf == "MG" { retorna ieMinasGerais(valor) }
+    se uf == "MT" { retorna ieMatoGrosso(valor) }
+    se uf == "MS" { retorna ieNoveDigitos(valor, "28") }
+    se uf == "PA" { retorna ieNoveDigitos(valor, "15") }
+    se uf == "PE" { retorna iePernambuco(valor) }
+    se uf == "PR" { retorna iePerana(valor) }
+    se uf == "RJ" { retorna ieRioDeJaneiro(valor) }
+    se uf == "RN" { retorna ieRioGrandeDoNorte(valor) }
+    se uf == "RO" { retorna ieRondonia(valor) }
+    se uf == "RR" { retorna ieRoraima(valor) }
+    se uf == "RS" { retorna ieRioGrandeDoSul(valor) }
+    se uf == "SP" { retorna ieSaoPaulo(valor) }
+    se uf == "TO" { retorna ieTocantins(valor) }
+    retorna falso
+}
+
+// ── Conta bancária ──
+
+funcao contaBancoDoBrasil(agencia, conta, digito) {
+    se agencia.tamanho() < 4 ou agencia.tamanho() > 5 ou conta.tamanho() < 8 ou conta.tamanho() > 10 ou digito.tamanho() != 1 {
+        retorna falso
+    }
+    var semZeros = conta
+    enquanto semZeros.tamanho() > 0 e semZeros[0] == "0" {
+        semZeros = semZeros.subtexto(1, semZeros.tamanho())
+    }
+    se semZeros == "" {
+        semZeros = "0"
+    }
+    var completo = preencherAEsquerda(agencia, 5, "0") + preencherAEsquerda(semZeros, 8, "0")
+    var soma = 0
+    var peso = 2
+    var i = completo.tamanho() - 1
+    enquanto i >= 0 {
+        soma = soma + valorDigito(completo[i]) * peso
+        se peso == 9 {
+            peso = 2
+        } senao {
+            peso = peso + 1
+        }
+        i = i - 1
+    }
+    var resto = soma % 11
+    var resultado = 11 - resto
+    se resto == 0 ou resto == 1 {
+        resultado = 0
+    }
+    retorna texto(resultado) == digito
+}
+
+funcao contaItau(agencia, conta, digito) {
+    se agencia.tamanho() != 4 ou conta.tamanho() != 5 ou digito.tamanho() != 1 {
+        retorna falso
+    }
+    var completo = agencia + conta
+    var soma = 0
+    var i = 0
+    enquanto i < completo.tamanho() {
+        var peso = 1
+        se i % 2 == 0 {
+            peso = 2
+        }
+        var produto = valorDigito(completo[i]) * peso
+        se produto > 9 {
+            produto = piso(produto / 10) + produto % 10
+        }
+        soma = soma + produto
+        i = i + 1
+    }
+    var resto = soma % 10
+    var resultado = 0
+    se resto != 0 {
+        resultado = 10 - resto
+    }
+    retorna texto(resultado) == digito
+}
+
+funcao contaBradesco(agencia, conta, digito) {
+    se agencia.tamanho() != 4 ou conta.tamanho() != 7 ou digito.tamanho() != 1 {
+        retorna falso
+    }
+    var soma = 0
+    var peso = 2
+    var i = conta.tamanho() - 1
+    enquanto i >= 0 {
+        soma = soma + valorDigito(conta[i]) * peso
+        se peso == 7 {
+            peso = 2
+        } senao {
+            peso = peso + 1
+        }
+        i = i - 1
+    }
+    var resto = soma % 11
+    var resultado = 11 - resto
+    se resto == 0 ou resto == 1 {
+        resultado = 0
+    }
+    retorna texto(resultado) == digito
+}
+
+funcao digitoAte9(valor) {
+    se valor > 9 {
+        retorna 0
+    }
+    retorna valor
+}
+
+// Conta bancária válida: { "banco": "001", "agencia": "...", "conta": "...", "digito": "..." }.
+// Regras específicas para Banco do Brasil (001), Itaú (341), Bradesco (237), Santander (033)
+// e Caixa (104); para os demais bancos, módulo 11 ou módulo 10 da conta.
+funcao contaBancariaValida(conta) {
+    se nao ehDicionario(conta) {
+        retorna falso
+    }
+    var banco = opcao(conta, "banco", "")
+    var agencia = opcao(conta, "agencia", "")
+    var numeroConta = opcao(conta, "conta", "")
+    var digito = opcao(conta, "digito", "")
+    se nao textoPreenchido(banco) ou nao textoPreenchido(agencia) ou nao textoPreenchido(numeroConta) ou nao textoPreenchido(digito) {
+        retorna falso
+    }
+    var codigoBanco = soDigitos(banco)
+    var agenciaLimpa = soDigitos(agencia)
+    var contaLimpa = soDigitos(numeroConta)
+    var digitoLimpo = soDigitos(digito)
+    se codigoBanco.tamanho() != 3 ou agenciaLimpa.tamanho() == 0 ou agenciaLimpa.tamanho() > 5 ou contaLimpa.tamanho() == 0 ou contaLimpa.tamanho() > 13 ou digitoLimpo.tamanho() == 0 ou digitoLimpo.tamanho() > 2 {
+        retorna falso
+    }
+    se codigoBanco == "001" {
+        retorna contaBancoDoBrasil(agenciaLimpa, contaLimpa, digitoLimpo)
+    }
+    se codigoBanco == "341" {
+        retorna contaItau(agenciaLimpa, contaLimpa, digitoLimpo)
+    }
+    se codigoBanco == "237" {
+        retorna contaBradesco(agenciaLimpa, contaLimpa, digitoLimpo)
+    }
+    se codigoBanco == "033" {
+        se agenciaLimpa.tamanho() != 4 ou contaLimpa.tamanho() != 8 ou digitoLimpo.tamanho() != 1 {
+            retorna falso
+        }
+        retorna texto(digitoAte9(modulo11(contaLimpa))) == digitoLimpo
+    }
+    se codigoBanco == "104" {
+        se agenciaLimpa.tamanho() != 4 ou contaLimpa.tamanho() != 11 ou digitoLimpo.tamanho() != 1 {
+            retorna falso
+        }
+        retorna texto(digitoAte9(modulo11(contaLimpa.subtexto(0, 10)))) == digitoLimpo
+    }
+    var porModulo11 = modulo11(contaLimpa)
+    se porModulo11 <= 9 e texto(porModulo11) == digitoLimpo {
+        retorna verdadeiro
+    }
+    retorna texto(modulo10(contaLimpa)) == digitoLimpo
+}
+
+// ── Processo jurídico (numeração única do CNJ) ──
+
+funcao processoJuridicoValido(numeroProcesso) {
+    se nao textoPreenchido(numeroProcesso) {
+        retorna falso
+    }
+    var digitos = soDigitos(numeroProcesso)
+    se digitos.tamanho() != 20 {
+        retorna falso
+    }
+    var verificador = numeroDeDigitos(digitos.subtexto(7, 9))
+    var semVerificador = digitos.subtexto(0, 7) + digitos.subtexto(9, 20)
+    var primeiraParte = numeroDeDigitos(semVerificador.subtexto(0, 11))
+    var segundaParte = numeroDeDigitos(semVerificador.subtexto(11, 18))
+    var resto = primeiraParte % 97
+    retorna 98 - (resto * 1000000000 + segundaParte * 100) % 97 == verificador
+}
+
+funcao formatarProcessoJuridico(numeroProcesso, opcoes = nulo) {
+    retorna aplicarPadrao(soDigitos(numeroProcesso), "0000000-00.0000.000.0000", opcao(opcoes, "completar", falso))
+}
+
+funcao limparProcessoJuridico(numeroProcesso) {
+    retorna prefixo(soDigitos(numeroProcesso), 20)
+}
+
+funcao anoAtual() {
+    var dias = piso(tempo.carimboDeTempoUnixMilissegundos() / 86400000)
+    // Ano do dia `dias` desde 1970-01-01 (calendário gregoriano).
+    var z = dias + 719468
+    var era = piso(z / 146097)
+    var diaDaEra = z - era * 146097
+    var anoDaEra = piso((diaDaEra - piso(diaDaEra / 1460) + piso(diaDaEra / 36524) - piso(diaDaEra / 146096)) / 365)
+    var diaDoAno = diaDaEra - (365 * anoDaEra + piso(anoDaEra / 4) - piso(anoDaEra / 100))
+    var mesDeslocado = piso((5 * diaDoAno + 2) / 153)
+    var ano = anoDaEra + era * 400
+    se mesDeslocado >= 10 {
+        ano = ano + 1
+    }
+    retorna ano
+}
+
+// Processo jurídico aleatório; opções "ano" (padrão: o atual; não pode ser anterior) e
+// "tribunal" (1 a 9; padrão: aleatório). Nulo se as opções forem inválidas.
+funcao gerarProcessoJuridico(opcoes = nulo) {
+    var atual = anoAtual()
+    var ano = opcao(opcoes, "ano", atual)
+    var tribunal = opcao(opcoes, "tribunal", inteiroAleatorio(9) + 1)
+    se nao ehNumero(ano) ou ano != inteiro(ano) ou ano < atual ou nao ehNumero(tribunal) ou tribunal != inteiro(tribunal) ou tribunal < 1 ou tribunal > 9 {
+        retorna nulo
+    }
+    var sequencial = digitosAleatorios(7)
+    var orgao = digitosAleatorios(2)
+    var origem = digitosAleatorios(4)
+    var base = sequencial + texto(ano) + texto(tribunal) + orgao + origem
+    var resto = 0
+    var i = 0
+    enquanto i < base.tamanho() {
+        resto = (resto * 10 + valorDigito(base[i])) % 97
+        i = i + 1
+    }
+    var verificador = 98 - (resto * 100) % 97
+    retorna sequencial + preencherAEsquerda(texto(verificador), 2, "0") + texto(ano) + texto(tribunal) + orgao + origem
+}
+
+// ── Natureza jurídica ──
+
+funcao naturezaJuridicaValida(codigo) {
+    se nao textoPreenchido(codigo) {
+        retorna falso
+    }
+    var digitos = soDigitos(codigo)
+    retorna digitos.tamanho() == 4 e tabelas.naturezasJuridicas.contem(digitos)
+}
+
+funcao formatarNaturezaJuridica(codigo) {
+    retorna aplicarPadrao(soDigitos(codigo), "000-0", falso)
+}
+
+funcao limparNaturezaJuridica(codigo) {
+    retorna prefixo(soDigitos(codigo), 4)
+}
+
+funcao gerarNaturezaJuridica() {
+    var codigos = tabelas.naturezasJuridicas.chaves()
+    retorna codigos[inteiroAleatorio(codigos.tamanho())]
+}
+
+// Dicionário código → descrição.
+funcao obterNaturezasJuridicas() {
+    var resultado = {}
+    var codigos = tabelas.naturezasJuridicas.chaves()
+    var i = 0
+    enquanto i < codigos.tamanho() {
+        resultado[codigos[i]] = tabelas.naturezasJuridicas[codigos[i]]
+        i = i + 1
+    }
+    retorna resultado
+}
+
+// ── CEP ──
+
+funcao cepValido(cep) {
+    se nao textoPreenchido(cep) {
+        retorna falso
+    }
+    retorna soDigitos(cep).tamanho() == 8
+}
+
+funcao formatarCep(cep, opcoes = nulo) {
+    retorna aplicarPadrao(soDigitos(cep), "00000-000", opcao(opcoes, "completar", falso))
+}
+
+funcao limparCep(cep) {
+    retorna prefixo(soDigitos(cep), 8)
+}
+
+funcao gerarCep() {
+    retorna digitosAleatorios(8)
+}
+
+// ── Consultas na internet (pelo programa `curl`) ──
+
+// Corpo da resposta de uma URL, ou nulo se a requisição falhar.
+funcao baixar(enderecoUrl) {
+    var saida = processo.executarCapturando("curl", ["-s", "-f", "-L", "--max-time", "20", enderecoUrl])
+    se saida == nulo ou texto(saida).aparar() == "" {
+        retorna nulo
+    }
+    retorna saida
+}
+
+// { "ok": lógico, "resultado": valor JSON } de uma URL.
+funcao baixarJson(enderecoUrl) {
+    var corpo = baixar(enderecoUrl)
+    se corpo == nulo {
+        var falhou = { "ok": falso, "resultado": nulo }
+        retorna falhou
+    }
+    tente {
+        var analisado = json.textoParaJson(corpo)
+        var resposta = { "ok": verdadeiro, "resultado": analisado }
+        retorna resposta
+    } pegue (erro) {
+        var invalido = { "ok": falso, "resultado": nulo }
+        retorna invalido
+    }
+}
+
+funcao campoTexto(dicionario, chave) {
+    se ehDicionario(dicionario) e dicionario.contem(chave) e dicionario[chave] != nulo {
+        retorna texto(dicionario[chave])
+    }
+    retorna ""
+}
+
+// Endereço no formato do getAddressInfoByCep a partir da resposta do serviço `i` (ViaCEP,
+// Widenet ou BrasilAPI), ou nulo se o CEP não foi encontrado.
+funcao enderecoDoServico(i, dadosServico) {
+    se i == 0 e nao dadosServico.contem("erro") e campoTexto(dadosServico, "cep") != "" {
+        var viacep = { "cep": soDigitos(campoTexto(dadosServico, "cep")), "state": campoTexto(dadosServico, "uf"), "city": campoTexto(dadosServico, "localidade"), "neighborhood": campoTexto(dadosServico, "bairro"), "street": campoTexto(dadosServico, "logradouro") }
+        retorna viacep
+    }
+    se i == 1 e campoTexto(dadosServico, "code") != "" {
+        var widenet = { "cep": soDigitos(campoTexto(dadosServico, "code")), "state": campoTexto(dadosServico, "state"), "city": campoTexto(dadosServico, "city"), "neighborhood": campoTexto(dadosServico, "district"), "street": campoTexto(dadosServico, "address") }
+        retorna widenet
+    }
+    se i == 2 e nao dadosServico.contem("errors") e campoTexto(dadosServico, "cep") != "" {
+        var brasilapi = { "cep": soDigitos(campoTexto(dadosServico, "cep")), "state": campoTexto(dadosServico, "state"), "city": campoTexto(dadosServico, "city"), "neighborhood": campoTexto(dadosServico, "neighborhood"), "street": campoTexto(dadosServico, "street") }
+        retorna brasilapi
+    }
+    retorna nulo
+}
+
+// Endereço { cep, state, city, neighborhood, street } de um CEP (como o
+// getAddressInfoByCep), consultando ViaCEP, Widenet e BrasilAPI, nessa ordem.
+funcao obterEnderecoPorCep(cep) {
+    var digitos = soDigitos(cep)
+    se ehNumero(cep) e digitos.tamanho() < 8 {
+        digitos = preencherAEsquerda(digitos, 8, "0")
+    }
+    se digitos.tamanho() != 8 {
+        falhar "CEP inválido"
+    }
+    var naoEncontrado = 0
+    var servicos = [
+        "https://viacep.com.br/ws/" + digitos + "/json/",
+        "https://apps.widenet.com.br/busca-cep/api/cep/" + digitos + ".json",
+        "https://brasilapi.com.br/api/cep/v1/" + digitos
+    ]
+    var i = 0
+    enquanto i < servicos.tamanho() {
+        var resposta = baixarJson(servicos[i])
+        se resposta["ok"] e ehDicionario(resposta["resultado"]) {
+            var endereco = enderecoDoServico(i, resposta["resultado"])
+            se endereco != nulo {
+                retorna endereco
+            }
+            naoEncontrado = naoEncontrado + 1
+        }
+        i = i + 1
+    }
+    se naoEncontrado > 0 {
+        falhar "CEP não encontrado em nenhum serviço"
+    }
+    falhar "Todos os serviços estão fora de serviço ou indisponíveis"
+}
+
+funcao ufValida(uf) {
+    var i = 0
+    enquanto i < tabelas.estados.tamanho() {
+        se tabelas.estados[i]["codigo"] == uf {
+            retorna verdadeiro
+        }
+        i = i + 1
+    }
+    retorna falso
+}
+
+// Endereços (como devolvidos pelo ViaCEP) de um logradouro numa cidade.
+funcao obterCepPorEndereco(unidadeFederativa, cidade, logradouro) {
+    var uf = texto(unidadeFederativa).aparar().maiusculo()
+    se nao ufValida(uf) {
+        falhar "Invalid UF: " + texto(unidadeFederativa)
+    }
+    se nao textoPreenchido(cidade) ou nao textoPreenchido(logradouro) {
+        falhar "City and street are required"
+    }
+    var enderecoUrl = "https://viacep.com.br/ws/" + uf + "/" + rede.codificarComponenteUrl(semAcentos(cidade).aparar()) + "/" + rede.codificarComponenteUrl(semAcentos(logradouro).aparar()) + "/json/"
+    var resposta = baixarJson(enderecoUrl)
+    se nao resposta["ok"] {
+        falhar "ViaCEP request failed"
+    }
+    var resultado = resposta["resultado"]
+    var tipoResultado = tipo de resultado
+    se tipoResultado != "vetor" e nao texto(tipoResultado).terminaCom("[]") {
+        falhar uf + " - " + cidade + " - " + logradouro
+    }
+    se resultado.tamanho() == 0 {
+        falhar uf + " - " + cidade + " - " + logradouro
+    }
+    retorna resultado
+}
+
+// [nome, UF] do município com o código do IBGE, ou nulo.
+funcao obterMunicipioPorCodigo(codigo) {
+    var resposta = baixarJson("https://servicodados.ibge.gov.br/api/v1/localidades/municipios/" + texto(codigo))
+    se nao resposta["ok"] ou nao ehDicionario(resposta["resultado"]) {
+        retorna nulo
+    }
+    var municipio = resposta["resultado"]
+    var nome = campoTexto(municipio, "nome")
+    var sigla = ""
+    se municipio.contem("microrregiao") e ehDicionario(municipio["microrregiao"]) {
+        var microrregiao = municipio["microrregiao"]
+        se microrregiao.contem("mesorregiao") e ehDicionario(microrregiao["mesorregiao"]) {
+            var mesorregiao = microrregiao["mesorregiao"]
+            se mesorregiao.contem("UF") e ehDicionario(mesorregiao["UF"]) {
+                sigla = campoTexto(mesorregiao["UF"], "sigla")
+            }
+        }
+    }
+    se nome == "" ou sigla == "" {
+        retorna nulo
+    }
+    var resultado = [nome, sigla]
+    retorna resultado
+}
+
+funcao nomeNormalizado(nome) {
+    var partes = semAcentos(nome).aparar().dividir(" ")
+    var palavras = []
+    var i = 0
+    enquanto i < partes.tamanho() {
+        se partes[i] != "" {
+            palavras.adicionar(partes[i])
+        }
+        i = i + 1
+    }
+    retorna palavras.juntar(" ").maiusculo()
+}
+
+// Código do IBGE (texto) do município com esse nome na UF, ou nulo.
+funcao obterMunicipioPorNome(nomeMunicipio, uf) {
+    se nao textoPreenchido(nomeMunicipio) {
+        retorna nulo
+    }
+    var sigla = texto(uf).aparar().maiusculo()
+    se sigla.tamanho() != 2 ou LETRAS_MAIUSCULAS.encontrar(sigla[0]) < 0 ou LETRAS_MAIUSCULAS.encontrar(sigla[1]) < 0 {
+        retorna nulo
+    }
+    // A lista de um estado tem centenas de KB; em vez de analisar o JSON inteiro, a visão
+    // "nivelado" é dividida em um trecho por município ("municipio-id":N,"municipio-nome":"...").
+    var corpo = baixar("https://servicodados.ibge.gov.br/api/v1/localidades/estados/" + sigla + "/municipios?view=nivelado")
+    se corpo == nulo {
+        retorna nulo
+    }
+    var procurado = nomeNormalizado(nomeMunicipio)
+    var marcadorNome = "\"municipio-nome\":\""
+    var trechos = texto(corpo).dividir("\"municipio-id\":")
+    var i = 1
+    enquanto i < trechos.tamanho() {
+        var pedaco = trechos[i]
+        var codigo = ""
+        var k = 0
+        enquanto k < pedaco.tamanho() e ehDigito(pedaco[k]) {
+            codigo = codigo + pedaco[k]
+            k = k + 1
+        }
+        var posicaoNome = pedaco.encontrar(marcadorNome)
+        se codigo != "" e posicaoNome >= 0 {
+            var restoNome = pedaco.subtexto(posicaoNome + marcadorNome.tamanho(), pedaco.tamanho())
+            var fimNome = restoNome.encontrar("\"")
+            se fimNome >= 0 e nomeNormalizado(restoNome.subtexto(0, fimNome)) == procurado {
+                retorna codigo
+            }
+        }
+        i = i + 1
+    }
+    retorna nulo
+}
+
+// ── Boleto ──
+
+funcao boletoValido(boleto) {
+    se nao textoPreenchido(boleto) {
+        retorna falso
+    }
+    var digitos = soDigitos(boleto)
+    se digitos.tamanho() != 47 {
+        retorna falso
+    }
+    se modulo10(digitos.subtexto(0, 9)) != digitoEm(digitos, 9) ou modulo10(digitos.subtexto(10, 20)) != digitoEm(digitos, 20) ou modulo10(digitos.subtexto(21, 31)) != digitoEm(digitos, 31) {
+        retorna falso
+    }
+    var codigoBarras = digitos.subtexto(0, 4) + digitos.subtexto(32, 47) + digitos.subtexto(4, 9) + digitos.subtexto(10, 20) + digitos.subtexto(21, 31)
+    retorna digitoEm(codigoBarras, 4) == modulo11(codigoBarras.subtexto(0, 4) + codigoBarras.subtexto(5, codigoBarras.tamanho()))
+}
+
+funcao formatarBoleto(boleto, opcoes = nulo) {
+    retorna aplicarPadrao(soDigitos(boleto), "00000.00000 00000.000000 00000.000000 0 00000000000000", opcao(opcoes, "completar", falso))
+}
+
+funcao limparBoleto(boleto) {
+    retorna prefixo(soDigitos(boleto), 47)
+}
+
+// Linha digitável de boleto válida, aleatória.
+funcao gerarBoleto() {
+    var campo1 = digitosAleatorios(9)
+    var campo2 = digitosAleatorios(10)
+    var campo3 = digitosAleatorios(10)
+    var final = digitosAleatorios(15)
+    var codigoBarrasSemDv = campo1.subtexto(0, 4) + final.subtexto(1, 15) + campo1.subtexto(4, 9) + campo2 + campo3
+    var dv = modulo11(codigoBarrasSemDv)
+    retorna campo1 + texto(modulo10(campo1)) + campo2 + texto(modulo10(campo2)) + campo3 + texto(modulo10(campo3)) + texto(dv) + final.subtexto(1, 15)
+}
+
+// Data (AAAA-MM-DD) a `dias` dias de 1997-10-07.
+funcao dataAPartirDeBaseBoleto(dias) {
+    retorna textoDeDias(diasDeCivil(1997, 10, 7) + dias)
+}
+
+funcao vencimentoDoFator(fator) {
+    se fator > 0 {
+        retorna dataAPartirDeBaseBoleto(fator)
+    }
+    retorna nulo
+}
+
+// { valorBoleto (em centavos, como no brazilian-utils), dataVencimento (AAAA-MM-DD ou nulo),
+// codigoBanco }. Lança erro se o boleto for inválido.
+funcao obterInfoBoleto(boleto) {
+    se nao boletoValido(boleto) {
+        falhar "Boleto inválido"
+    }
+    var digitos = soDigitos(boleto)
+    var vencimento = vencimentoDoFator(numeroDeDigitos(digitos.subtexto(33, 37)))
+    var informacoes = { "valorBoleto": numeroDeDigitos(digitos.subtexto(37, 47)), "dataVencimento": vencimento, "codigoBanco": digitos.subtexto(0, 3) }
+    retorna informacoes
+}
+
+// ── Moeda ──
+
+// Valor em reais no formato brasileiro ("1.234,56"); opção "precisao" (casas decimais, 2).
+funcao formatarMoeda(valor, opcoes = nulo) {
+    var numeroValor = valor
+    se ehTexto(valor) {
+        var digitos = soDigitos(valor)
+        se digitos == "" {
+            digitos = "0"
+        }
+        numeroValor = numeroDeDigitos(digitos)
+    }
+    var precisao = opcao(opcoes, "precisao", 2)
+    var negativo = numeroValor < 0
+    var absoluto = numeroValor
+    se negativo {
+        absoluto = 0 - numeroValor
+    }
+    var escala = 10 ** precisao
+    // Arredonda a metade para cima sobre o valor decimal escrito (1.005 → 1,01, como o
+    // Intl.NumberFormat), compensando o erro da representação binária.
+    var escalado = absoluto * escala
+    var centavos = piso(escalado + 0.5 + escalado * 0.000000000000001)
+    var parteInteira = piso(centavos / escala)
+    var parteFracionaria = centavos - parteInteira * escala
+    var textoInteiro = textoDeInteiro(parteInteira)
+    var agrupado = ""
+    var contador = 0
+    var i = textoInteiro.tamanho() - 1
+    enquanto i >= 0 {
+        se contador > 0 e contador % 3 == 0 {
+            agrupado = "." + agrupado
+        }
+        agrupado = textoInteiro[i] + agrupado
+        contador = contador + 1
+        i = i - 1
+    }
+    var resultado = agrupado
+    se precisao > 0 {
+        resultado = resultado + "," + preencherAEsquerda(textoDeInteiro(parteFracionaria), precisao, "0")
+    }
+    se negativo e centavos > 0 {
+        resultado = "-" + resultado
+    }
+    retorna resultado
+}
+
+// Número de um valor em reais (só os dígitos, dividido por 100: "R$ 1.234,56" → 1234.56).
+funcao analisarMoeda(moeda) {
+    se nao textoPreenchido(moeda) {
+        retorna 0
+    }
+    var digitos = soDigitos(moeda)
+    se digitos == "" {
+        digitos = "0"
+    }
+    retorna numeroDeDigitos(digitos) / 100
+}
+
+// ── Telefone ──
+
+funcao dddValido(digitos) {
+    retorna contemNoVetor(tabelas.ddds, digitoEm(digitos, 0) * 10 + digitoEm(digitos, 1))
+}
+
+funcao telefoneFixoValido(telefone) {
+    se nao textoPreenchido(telefone) {
+        retorna falso
+    }
+    var digitos = soDigitos(telefone)
+    se digitos.tamanho() != 10 ou nao dddValido(digitos) {
+        retorna falso
+    }
+    retorna contemNoVetor([2, 3, 4, 5], digitoEm(digitos, 2))
+}
+
+// Celular válido; com { "versao": 2 }, só números começando por 9.
+funcao celularValido(telefone, opcoes = nulo) {
+    se nao textoPreenchido(telefone) {
+        retorna falso
+    }
+    var digitos = soDigitos(telefone)
+    se digitos.tamanho() != 11 ou nao dddValido(digitos) {
+        retorna falso
+    }
+    se opcao(opcoes, "versao", 1) == 1 {
+        retorna contemNoVetor([6, 7, 8, 9], digitoEm(digitos, 2))
+    }
+    retorna digitoEm(digitos, 2) == 9
+}
+
+funcao telefoneValido(telefone, opcoes = nulo) {
+    se nao textoPreenchido(telefone) {
+        retorna falso
+    }
+    var digitos = soDigitos(telefone)
+    se digitos.tamanho() == 10 {
+        retorna telefoneFixoValido(telefone)
+    }
+    se digitos.tamanho() == 11 {
+        retorna celularValido(telefone, opcoes)
+    }
+    retorna falso
+}
+
+// Opção "mascara": "sn" (padrão, "00000-0000"), "nanp" ("(00) 00000-0000") ou "auto".
+funcao formatarTelefone(telefone, opcoes = nulo) {
+    var mascara = opcao(opcoes, "mascara", "sn")
+    var digitos = soDigitos(telefone)
+    se mascara == "auto" {
+        se digitos.tamanho() > 9 {
+            mascara = "nanp"
+        } senao {
+            mascara = "sn"
+        }
+    }
+    se mascara == "nanp" {
+        retorna aplicarPadrao(digitos, "(00) 00000-0000", falso)
+    }
+    retorna aplicarPadrao(digitos, "00000-0000", falso)
+}
+
+funcao limparTelefone(telefone) {
+    retorna prefixo(soDigitos(telefone), 11)
+}
+
+// Telefone aleatório: "celular", "fixo" ou, sem tipo, um dos dois.
+funcao gerarTelefone(tipoTelefone = nulo) {
+    var ddd = texto(tabelas.ddds[inteiroAleatorio(tabelas.ddds.tamanho())])
+    se tipoTelefone == "fixo" {
+        retorna ddd + texto(2 + inteiroAleatorio(4)) + digitosAleatorios(7)
+    }
+    se tipoTelefone == "celular" {
+        retorna ddd + "9" + digitosAleatorios(8)
+    }
+    se aleatorioGlobal() >= 0.5 {
+        retorna gerarTelefone("celular")
+    }
+    retorna gerarTelefone("fixo")
+}
+
+// ── E-mail ──
+
+funcao caractereDeEmail(caractere, permitidos) {
+    retorna ehDigito(caractere) ou ehLetra(caractere) ou permitidos.encontrar(caractere) >= 0
+}
+
+funcao emailValido(email) {
+    se nao textoPreenchido(email) {
+        retorna falso
+    }
+    se email[0] == "." ou email.encontrar("..") >= 0 {
+        retorna falso
+    }
+    var arroba = email.encontrar("@")
+    se arroba < 1 {
+        retorna falso
+    }
+    var local = email.subtexto(0, arroba)
+    var dominio = email.subtexto(arroba + 1, email.tamanho())
+    var i = 0
+    enquanto i < local.tamanho() {
+        se nao caractereDeEmail(local[i], "_'+-.") {
+            retorna falso
+        }
+        i = i + 1
+    }
+    se nao caractereDeEmail(local[local.tamanho() - 1], "_+-") {
+        retorna falso
+    }
+    var rotulos = dominio.dividir(".")
+    se rotulos.tamanho() < 2 {
+        retorna falso
+    }
+    var j = 0
+    enquanto j < rotulos.tamanho() - 1 {
+        var rotulo = rotulos[j]
+        se rotulo == "" ou nao (ehDigito(rotulo[0]) ou ehLetra(rotulo[0])) {
+            retorna falso
+        }
+        var k = 1
+        enquanto k < rotulo.tamanho() {
+            se nao caractereDeEmail(rotulo[k], "-") {
+                retorna falso
+            }
+            k = k + 1
+        }
+        j = j + 1
+    }
+    var final = rotulos[rotulos.tamanho() - 1]
+    se final.tamanho() < 2 {
+        retorna falso
+    }
+    var m = 0
+    enquanto m < final.tamanho() {
+        se nao ehLetra(final[m]) {
+            retorna falso
+        }
+        m = m + 1
+    }
+    retorna verdadeiro
+}
+
+// ── Título de eleitor ──
+
+var CODIGOS_UF_TITULO = { "SP": "01", "MG": "02", "RJ": "03", "RS": "04", "BA": "05", "PR": "06", "CE": "07", "PE": "08", "SC": "09", "GO": "10", "MA": "11", "PB": "12", "PA": "13", "ES": "14", "PI": "15", "RN": "16", "AL": "17", "MT": "18", "MS": "19", "DF": "20", "SE": "21", "AM": "22", "RO": "23", "AC": "24", "AP": "25", "RR": "26", "TO": "27", "ZZ": "28" }
+
+funcao primeiroDigitoTitulo(sequencial, codigoUf) {
+    var soma = 0
+    var i = 0
+    enquanto i < 8 {
+        soma = soma + digitoEm(sequencial, i) * (i + 2)
+        i = i + 1
+    }
+    var resto = soma % 11
+    se resto == 0 e (codigoUf == "01" ou codigoUf == "02") {
+        retorna 1
+    }
+    se resto == 10 {
+        retorna 0
+    }
+    retorna resto
+}
+
+funcao segundoDigitoTitulo(codigoUf, primeiro) {
+    var resto = (digitoEm(codigoUf, 0) * 7 + digitoEm(codigoUf, 1) * 8 + primeiro * 9) % 11
+    se (codigoUf == "01" ou codigoUf == "02") e resto == 0 {
+        retorna 1
+    }
+    se resto == 10 {
+        retorna 0
+    }
+    retorna resto
+}
+
+funcao tituloEleitorValido(titulo) {
+    se nao textoPreenchido(titulo) {
+        retorna falso
+    }
+    var digitos = soDigitos(titulo)
+    var tamanho = digitos.tamanho()
+    se tamanho != 12 e nao (tamanho == 13 e (digitos.subtexto(9, 11) == "01" ou digitos.subtexto(9, 11) == "02")) {
+        retorna falso
+    }
+    var sequencial = digitos.subtexto(0, 8)
+    var codigoUf = digitos.subtexto(tamanho - 4, tamanho - 2)
+    var verificadores = digitos.subtexto(tamanho - 2, tamanho)
+    var numeroUf = numeroDeDigitos(codigoUf)
+    se numeroUf < 1 ou numeroUf > 28 {
+        retorna falso
+    }
+    var primeiro = primeiroDigitoTitulo(sequencial, codigoUf)
+    retorna verificadores == texto(primeiro) + texto(segundoDigitoTitulo(codigoUf, primeiro))
+}
+
+funcao formatarTituloEleitor(titulo) {
+    retorna aplicarPadrao(soDigitos(titulo), "0000 0000 00 00", falso)
+}
+
+funcao limparTituloEleitor(titulo) {
+    retorna prefixo(soDigitos(titulo), 12)
+}
+
+// Título aleatório da UF dada ("ZZ", o padrão, é o exterior).
+funcao gerarTituloEleitor(codigoEstado = "ZZ") {
+    var uf = codigoEstado
+    se uf == nulo {
+        uf = "ZZ"
+    }
+    se nao CODIGOS_UF_TITULO.contem(uf) {
+        falhar "UF desconhecida: " + texto(uf)
+    }
+    var codigoUf = CODIGOS_UF_TITULO[uf]
+    var sequencial = digitosAleatorios(8)
+    var primeiro = primeiroDigitoTitulo(sequencial, codigoUf)
+    retorna sequencial + codigoUf + texto(primeiro) + texto(segundoDigitoTitulo(codigoUf, primeiro))
+}
+
+// ── Estados e municípios ──
+
+// Vetor de { "codigo": "AC", "nome": "Acre" }.
+funcao obterEstados() {
+    var resultado = []
+    var i = 0
+    enquanto i < tabelas.estados.tamanho() {
+        var estado = { "codigo": tabelas.estados[i]["codigo"], "nome": tabelas.estados[i]["nome"] }
+        resultado.adicionar(estado)
+        i = i + 1
+    }
+    retorna resultado
+}
+
+// Chave de ordenação parecida com a do localeCompare: sem acentos nem maiúsculas, com
+// espaço, hífen e apóstrofo antes das letras.
+funcao chaveDeOrdenacao(nome) {
+    var resultado = ""
+    var base = semAcentos(nome).minusculo()
+    var i = 0
+    enquanto i < base.tamanho() {
+        var caractere = base[i]
+        se caractere == " " {
+            resultado = resultado + "!"
+        } senao se caractere == "-" {
+            resultado = resultado + "#"
+        } senao se caractere == "'" {
+            resultado = resultado + "%"
+        } senao {
+            resultado = resultado + caractere
+        }
+        i = i + 1
+    }
+    retorna resultado
+}
+
+funcao ordenarNomes(nomes) {
+    var chaves = []
+    var i = 0
+    enquanto i < nomes.tamanho() {
+        chaves.adicionar(chaveDeOrdenacao(nomes[i]))
+        i = i + 1
+    }
+    var posicoes = []
+    var p = 0
+    enquanto p < nomes.tamanho() {
+        posicoes.adicionar(p)
+        p = p + 1
+    }
+    var quantidade = nomes.tamanho()
+    var largura = 1
+    enquanto largura < quantidade {
+        var intercalado = []
+        var inicio = 0
+        enquanto inicio < quantidade {
+            var meio = inicio + largura
+            se meio > quantidade {
+                meio = quantidade
+            }
+            var fim = inicio + 2 * largura
+            se fim > quantidade {
+                fim = quantidade
+            }
+            var a = inicio
+            var b = meio
+            enquanto a < meio ou b < fim {
+                var usarA = b >= fim
+                se nao usarA e a < meio {
+                    var chaveA = chaves[posicoes[a]]
+                    var chaveB = chaves[posicoes[b]]
+                    usarA = chaveA < chaveB ou (chaveA == chaveB e nomes[posicoes[a]] <= nomes[posicoes[b]])
+                }
+                se usarA {
+                    intercalado.adicionar(posicoes[a])
+                    a = a + 1
+                } senao {
+                    intercalado.adicionar(posicoes[b])
+                    b = b + 1
+                }
+            }
+            inicio = fim
+        }
+        posicoes = intercalado
+        largura = largura * 2
+    }
+    var ordenados = []
+    var k = 0
+    enquanto k < posicoes.tamanho() {
+        ordenados.adicionar(nomes[posicoes[k]])
+        k = k + 1
+    }
+    retorna ordenados
+}
+
+// Municípios do estado (na ordem do IBGE); sem estado, todos, em ordem alfabética.
+funcao obterCidades(codigoEstado = nulo) {
+    se codigoEstado != nulo e codigoEstado != "" {
+        se tabelas.municipiosPorEstado.contem(codigoEstado) {
+            retorna tabelas.municipiosPorEstado[codigoEstado].dividir(".")
+        }
+        retorna []
+    }
+    var todos = []
+    var ufs = tabelas.municipiosPorEstado.chaves()
+    var i = 0
+    enquanto i < ufs.tamanho() {
+        var cidades = tabelas.municipiosPorEstado[ufs[i]].dividir(".")
+        var j = 0
+        enquanto j < cidades.tamanho() {
+            todos.adicionar(cidades[j])
+            j = j + 1
+        }
+        i = i + 1
+    }
+    retorna ordenarNomes(todos)
+}
+
+// ── Feriados ──
+
+// Dias desde 1970-01-01 para ano, mês e dia (dias além do fim do mês avançam).
+funcao diasDeCivil(ano, mes, dia) {
+    var y = ano
+    se mes <= 2 {
+        y = y - 1
+    }
+    var era = piso(y / 400)
+    var anoDaEra = y - era * 400
+    var mesDeslocado = (mes + 9) % 12
+    var diaDoAno = piso((153 * mesDeslocado + 2) / 5) + dia - 1
+    var diaDaEra = anoDaEra * 365 + piso(anoDaEra / 4) - piso(anoDaEra / 100) + diaDoAno
+    retorna era * 146097 + diaDaEra - 719468
+}
+
+// AAAA-MM-DD do dia `dias` desde 1970-01-01.
+funcao textoDeDias(dias) {
+    var z = dias + 719468
+    var era = piso(z / 146097)
+    var diaDaEra = z - era * 146097
+    var anoDaEra = piso((diaDaEra - piso(diaDaEra / 1460) + piso(diaDaEra / 36524) - piso(diaDaEra / 146096)) / 365)
+    var ano = anoDaEra + era * 400
+    var diaDoAno = diaDaEra - (365 * anoDaEra + piso(anoDaEra / 4) - piso(anoDaEra / 100))
+    var mesDeslocado = piso((5 * diaDoAno + 2) / 153)
+    var dia = diaDoAno - piso((153 * mesDeslocado + 2) / 5) + 1
+    var mes = mesDeslocado + 3
+    se mesDeslocado >= 10 {
+        mes = mesDeslocado - 9
+    }
+    se mes <= 2 {
+        ano = ano + 1
+    }
+    retorna preencherAEsquerda(texto(ano), 4, "0") + "-" + preencherAEsquerda(texto(mes), 2, "0") + "-" + preencherAEsquerda(texto(dia), 2, "0")
+}
+
+// Dias desde 1970-01-01 do domingo de Páscoa do ano.
+funcao diasDaPascoa(ano) {
+    var a = ano % 19
+    var b = piso(ano / 100)
+    var c = ano % 100
+    var d = piso(b / 4)
+    var f = b % 4
+    var g = piso((b + 8) / 25)
+    var h = piso((b - g + 1) / 3)
+    var k = (19 * a + b - d - h + 15) % 30
+    var l = piso(c / 4)
+    var m = c % 4
+    var n = (32 + 2 * f + 2 * l - k - m) % 7
+    var o = piso((a + 11 * k + 22 * n) / 451)
+    var mes = piso((k + n - 7 * o + 114) / 31)
+    var dia = (k + n - 7 * o + 114) % 31 + 1
+    retorna diasDeCivil(ano, mes, dia)
+}
+
+// Feriados do ano (1900 a 2099), nacionais e, com o código do estado, estaduais: vetor de
+// { "nome": texto, "data": "AAAA-MM-DD" } em ordem de data.
+funcao obterFeriados(ano, codigoEstado = nulo) {
+    var resultado = []
+    se nao ehNumero(ano) ou ano != inteiro(ano) ou ano < 1900 ou ano > 2099 {
+        retorna resultado
+    }
+    var nomes = []
+    var dias = []
+    var i = 0
+    enquanto i < tabelas.feriadosNacionais.tamanho() {
+        var feriado = tabelas.feriadosNacionais[i]
+        nomes.adicionar(feriado["nome"])
+        dias.adicionar(diasDeCivil(ano, feriado["mes"], feriado["dia"]))
+        i = i + 1
+    }
+    var pascoa = diasDaPascoa(ano)
+    nomes.adicionar("Carnaval (terça-feira)")
+    dias.adicionar(pascoa - 47)
+    nomes.adicionar("Sexta-feira Santa")
+    dias.adicionar(pascoa - 2)
+    nomes.adicionar("Páscoa")
+    dias.adicionar(pascoa)
+    nomes.adicionar("Corpus Christi")
+    dias.adicionar(pascoa + 60)
+    se codigoEstado != nulo e codigoEstado != "" e tabelas.feriadosEstaduais.contem(codigoEstado) {
+        var estaduais = tabelas.feriadosEstaduais[codigoEstado]
+        var j = 0
+        enquanto j < estaduais.tamanho() {
+            nomes.adicionar(estaduais[j]["nome"])
+            dias.adicionar(diasDeCivil(ano, estaduais[j]["mes"], estaduais[j]["dia"]))
+            j = j + 1
+        }
+    }
+    // Ordenação estável por data (inserção).
+    var posicoes = []
+    var p = 0
+    enquanto p < dias.tamanho() {
+        var q = posicoes.tamanho()
+        posicoes.adicionar(p)
+        enquanto q > 0 e dias[posicoes[q - 1]] > dias[p] {
+            posicoes[q] = posicoes[q - 1]
+            q = q - 1
+        }
+        posicoes[q] = p
+        p = p + 1
+    }
+    var k = 0
+    enquanto k < posicoes.tamanho() {
+        var item = { "nome": nomes[posicoes[k]], "data": textoDeDias(dias[posicoes[k]]) }
+        resultado.adicionar(item)
+        k = k + 1
+    }
+    retorna resultado
+}
+
+// [ano, mês, dia] de uma data: texto "AAAA-MM-DD..." ou objeto com ano, mes e dia (como a
+// Data do pacote `dados`). Vetor vazio se não for uma data.
+funcao partesDaData(data) {
+    se data == nulo {
+        retorna []
+    }
+    se ehTexto(data) {
+        se data.tamanho() < 10 ou data[4] != "-" ou data[7] != "-" {
+            retorna []
+        }
+        var ano = data.subtexto(0, 4)
+        var mes = data.subtexto(5, 7)
+        var dia = data.subtexto(8, 10)
+        se soDigitos(ano + mes + dia).tamanho() != 8 {
+            retorna []
+        }
+        var partes = [numeroDeDigitos(ano), numeroDeDigitos(mes), numeroDeDigitos(dia)]
+        retorna partes
+    }
+    se ehDicionario(data) {
+        se data.contem("ano") e data.contem("mes") e data.contem("dia") {
+            var partesDicionario = [data["ano"], data["mes"], data["dia"]]
+            retorna partesDicionario
+        }
+        retorna []
+    }
+    var partesObjeto = [data.ano, data.mes, data.dia]
+    retorna partesObjeto
+}
+
+// Se a data (texto "AAAA-MM-DD" ou objeto com ano, mes e dia) é feriado nacional ou, com o
+// código do estado, estadual.
+funcao ehFeriado(data, codigoEstado = nulo) {
+    var partes = partesDaData(data)
+    se partes.tamanho() != 3 {
+        retorna falso
+    }
+    se codigoEstado != nulo e nao ehTexto(codigoEstado) {
+        retorna falso
+    }
+    var procurada = textoDeDias(diasDeCivil(partes[0], partes[1], partes[2]))
+    var feriados = obterFeriados(partes[0], codigoEstado)
+    var i = 0
+    enquanto i < feriados.tamanho() {
+        se feriados[i]["data"] == procurada {
+            retorna verdadeiro
+        }
+        i = i + 1
+    }
+    retorna falso
+}
+
+// ── Texto ──
+
+var PALAVRAS_MINUSCULAS = ["a", "com", "da", "das", "de", "do", "dos", "e", "em", "na", "nas", "no", "nos", "o", "por", "sem"]
+var PALAVRAS_MAIUSCULAS = ["cia", "cnpj", "cpf", "ltda", "me", "rg"]
+
+// Primeira letra de cada palavra em maiúscula, exceto as palavras de ligação (opções
+// "palavrasMinusculas" e "palavrasMaiusculas", que substituem as listas padrão; as palavras
+// maiúsculas são comparadas em maiúsculas).
+funcao capitalizar(valor, opcoes = nulo) {
+    var minusculas = opcao(opcoes, "palavrasMinusculas", PALAVRAS_MINUSCULAS)
+    var maiusculas = opcao(opcoes, "palavrasMaiusculas", PALAVRAS_MAIUSCULAS)
+    var palavras = texto(valor).dividir(" ")
+    var resultado = []
+    var i = 0
+    enquanto i < palavras.tamanho() {
+        var palavra = palavras[i]
+        se palavra != "" {
+            var emMinusculas = palavra.minusculo()
+            var emMaiusculas = palavra.maiusculo()
+            se i > 0 e contemNoVetor(minusculas, emMinusculas) {
+                resultado.adicionar(emMinusculas)
+            } senao se contemNoVetor(maiusculas, emMaiusculas) {
+                resultado.adicionar(emMaiusculas)
+            } senao {
+                resultado.adicionar(emMaiusculas.subtexto(0, 1) + emMinusculas.subtexto(1, emMinusculas.tamanho()))
+            }
+        }
+        i = i + 1
+    }
+    retorna resultado.juntar(" ")
+}
